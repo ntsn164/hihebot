@@ -104,6 +104,14 @@ def list_store_documents(client: genai.Client, store_name: str) -> list[types.Do
     return list(client.file_search_stores.documents.list(parent=store_name))
 
 
+def delete_document(client: genai.Client, document_name: str) -> None:
+    """Delete a document and its indexed chunks from a File Search store."""
+    client.file_search_stores.documents.delete(
+        name=document_name,
+        config={"force": True},
+    )
+
+
 def upload_markdown_file(
     client: genai.Client,
     store_name: str,
