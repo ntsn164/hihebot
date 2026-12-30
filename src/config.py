@@ -52,3 +52,9 @@ def get_store_display_name() -> str:
 def get_articles_dir() -> Path:
     """Return the local directory where scraped Markdown files are stored."""
     return Path(os.getenv("ARTICLES_DIR", str(DEFAULT_ARTICLES_DIR)))
+
+
+def get_max_articles() -> int:
+    """Return max articles to scrape (0 means no limit)."""
+    raw = os.getenv("MAX_ARTICLES", "0").strip()
+    return int(raw) if raw.isdigit() else 0
