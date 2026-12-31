@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,6 +13,8 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup, Tag
 from markdownify import markdownify as md
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from src.config import ZENDESK_ARTICLES_URL, get_articles_dir, get_max_articles
 
@@ -112,18 +115,46 @@ def build_markdown_document(title: str, html_url: str, body_markdown: str) -> st
     return header
 
 
-def fetch_articles(max_articles: int = 0, per_page: int = 100) -> list[dict]:
+def _get_json_with_retry(
+    session: requests.Session,
+    url: str,
+    max_attempts: int = 4,
+) -> dict:
+    """Fetch and decode JSON with retries covering mid-stream timeouts and disconnects."""
+    last_error: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            response = session.get(url, timeout=(15, 60))
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as exc:
+            last_error = exc
+            if attempt < max_attempts:
+                time.sleep(2.0 * attempt)
+    raise RuntimeError(f"Failed to fetch {url}: {last_error}") from last_error
+
+
+def fetch_articles(max_articles: int = 0, per_page: int = 50) -> list[dict]:
     """Fetch published articles from the paginated Zendesk Help Center API."""
     session = requests.Session()
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=3,
+        backoff_factor=1.0,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=("GET",),
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
     session.headers.update({"Accept": "application/json", "User-Agent": "kb-sync-bot/1.0"})
 
     url: str | None = f"{ZENDESK_ARTICLES_URL}?per_page={per_page}"
     articles: list[dict] = []
 
     while url:
-        response = session.get(url, timeout=30)
-        response.raise_for_status()
-        payload = response.json()
+        payload = _get_json_with_retry(session, url)
 
         for item in payload.get("articles", []):
             if item.get("draft") or not item.get("body"):
